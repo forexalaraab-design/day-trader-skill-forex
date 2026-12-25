@@ -1,0 +1,118 @@
+name: Forex Day Trader - MT5 Demo Execution
+
+on:
+  schedule:
+    # Weekday execution cycles on a Windows runner with MetaTrader 5.
+    - cron: "*/15 * * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forex-mt5-demo
+  cancel-in-progress: false
+
+jobs:
+  mt5-demo:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install MetaTrader5
+          python -m pip install -r requirements-forex.txt
+
+      - name: Install Fusion Markets MT5 terminal
+        shell: pwsh
+        run: |
+          $setup = "C:\mt5setup.exe"
+          $url = "https://download.terminal.free/cdn/web/fusion.markets.pty/mt5/fusionmarkets5setup.exe"
+          Write-Host "downloading Fusion MT5 installer..."
+          Invoke-WebRequest -Uri $url -OutFile $setup -UseBasicParsing
+          Write-Host "size=$((Get-Item $setup).Length) bytes"
+          Write-Host "installing (silent /auto /portable)..."
+          $p = Start-Process -FilePath $setup -ArgumentList "/auto", "/portable" -PassThru -Wait
+          Write-Host "mt5setup exit=$($p.ExitCode)"
+          $candidates = @(
+            "C:\Program Files\Fusion Markets MetaTrader 5\terminal64.exe",
+            "C:\Program Files\Fusion Markets MT5\terminal64.exe",
+            "C:\Program Files\MetaTrader 5\terminal64.exe",
+            "C:\Program Files\MetaTrader 5 Terminal\terminal64.exe",
+            (Join-Path $env:LOCALAPPDATA "MetaTrader 5\terminal64.exe")
+          )
+          $found = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if ($found) {
+            Write-Host "MT5 terminal at $found"
+            "MT5_TERMINAL_PATH=$found" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+          } else {
+            Write-Host "::error::terminal64.exe not found in common paths"
+            exit 1
+          }
+
+      - name: Boot MT5 terminal
+        shell: pwsh
+        run: |
+          $found = $env:MT5_TERMINAL_PATH
+          if (-not $found -or -not (Test-Path $found)) { throw "MT5 terminal path missing" }
+          try {
+            $cfgDir = Join-Path (Split-Path $found) "config"
+            New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
+            $cfgPath = Join-Path $cfgDir "common.ini"
+            Add-Content -Path $cfgPath -Value @("", "[Experts]", "Enabled=1", "AllowDllImport=1", "Account=0", "Profile=0", "Chart=0", "Api=0", "DisableOpenCL=0", "WebRequest=0", "") -Encoding ascii
+          } catch {
+            Write-Host "config pre-inject skipped: $($_.Exception.Message)"
+          }
+          Start-Process -FilePath $found -ArgumentList @("/portable", "/headless", "/noreport")
+          Write-Host "terminal boot requested"
+          $deadline = (Get-Date).AddSeconds(60)
+          $seen = $false
+          while ((Get-Date) -lt $deadline) {
+            if (Get-Process terminal64 -ErrorAction SilentlyContinue) { $seen = $true; break }
+            Start-Sleep -Seconds 3
+          }
+          if ($seen) {
+            Write-Host "terminal64 process detected"
+          } else {
+            Write-Host "::error::terminal64 did not start within 60s"
+            exit 1
+          }
+          Start-Sleep -Seconds 20
+
+      - name: Run live demo cycle
+        shell: pwsh
+        env:
+          MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
+          MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
+          MT5_SERVER: ${{ secrets.MT5_SERVER }}
+          FOREX_LIVE: "1"
+          FOREX_DEMO_ONLY: "1"
+          FOREX_USE_MT5: "1"
+          FOREX_OUTPUT_DIR: data
+          PYTHONIOENCODING: utf-8
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python forex_bot.py --mode live --output-dir data
+
+      - name: Upload execution report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forex-mt5-report-${{ github.run_number }}
+          path: |
+            data/forex_run.json
+            data/forex_signals.jsonl
+          if-no-files-found: warn
+          retention-days: 14

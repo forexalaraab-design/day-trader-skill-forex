@@ -1,0 +1,4 @@
+# The scanner and strategy use only the Python standard library.
+# MetaTrader5 is optional and only needed on Windows for broker execution.
+MetaTrader5>=5.0.36; sys_platform == "win32"
+numpy>=1.23.0; sys_platform == "win32"

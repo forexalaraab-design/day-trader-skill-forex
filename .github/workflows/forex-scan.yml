@@ -1,0 +1,49 @@
+name: Forex Day Trader - Paper Scan
+
+on:
+  schedule:
+    # Every 15 minutes on weekdays (UTC). GitHub cron is best-effort.
+    - cron: "*/15 * * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forex-scan
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run forex unit tests
+        run: python -m unittest tests.test_forex_trader -v
+
+      - name: Scan FX pairs with Yahoo Finance
+        env:
+          FOREX_LIVE: "0"
+          FOREX_OUTPUT_DIR: data
+          PYTHONIOENCODING: utf-8
+          PYTHONUNBUFFERED: "1"
+        run: python forex_bot.py --mode paper --output-dir data
+
+      - name: Upload signals and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forex-paper-scan-${{ github.run_number }}
+          path: |
+            data/forex_run.json
+            data/forex_signals.jsonl
+          if-no-files-found: warn
+          retention-days: 14
