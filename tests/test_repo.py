@@ -39,7 +39,7 @@ class Repo(unittest.TestCase):
         self.assertEqual(found, sorted(SKILLS))
 
     def test_root_matches_the_reel(self):
-        root = sorted(d for d in os.listdir(ROOT) if not d.startswith(".git") and d not in ("data", "trader"))
+        root = sorted(d for d in os.listdir(ROOT) if not d.startswith(".git") and d not in ("data", "trader", "__pycache__"))
         extra = ["LICENSE", "README.md", "README_FOREX.md",
                  "forex_bot.py", "forex_trader", "requirements-forex.txt"]
         self.assertEqual(root, sorted([".claude-plugin", "tests"] + SKILLS + extra))
